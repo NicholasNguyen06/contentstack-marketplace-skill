@@ -1,0 +1,167 @@
+name: Check Dependency Updates
+
+on:
+  schedule:
+    # Every Monday at 09:00 UTC
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check-updates:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check for updates
+        id: check
+        run: |
+          VERSIONS_FILE=".github/versions.json"
+          UPDATES=""
+          ANY_UPDATES="false"
+
+          for PACKAGE in $(jq -r 'keys[]' "$VERSIONS_FILE"); do
+            KNOWN_VERSION=$(jq -r --arg pkg "$PACKAGE" '.[$pkg]' "$VERSIONS_FILE")
+            LATEST_VERSION=$(npm view "$PACKAGE" version 2>/dev/null || echo "")
+
+            if [ -z "$LATEST_VERSION" ]; then
+              echo "::warning::Could not fetch version for $PACKAGE"
+              continue
+            fi
+
+            if [ "$KNOWN_VERSION" != "$LATEST_VERSION" ]; then
+              ANY_UPDATES="true"
+              UPDATES="${UPDATES}${PACKAGE}|${KNOWN_VERSION}|${LATEST_VERSION}\n"
+              echo "Update found: $PACKAGE $KNOWN_VERSION -> $LATEST_VERSION"
+
+              # Update versions.json in place
+              jq --arg pkg "$PACKAGE" --arg ver "$LATEST_VERSION" \
+                '.[$pkg] = $ver' "$VERSIONS_FILE" > tmp.json && mv tmp.json "$VERSIONS_FILE"
+            else
+              echo "No update: $PACKAGE is at $KNOWN_VERSION"
+            fi
+          done
+
+          echo "any_updates=$ANY_UPDATES" >> "$GITHUB_OUTPUT"
+          printf "$UPDATES" > /tmp/updates.txt
+
+      - name: Fetch release notes and create issues
+        if: steps.check.outputs.any_updates == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Map packages to their GitHub repos (where known)
+          declare -A REPO_MAP
+          REPO_MAP["@contentstack/app-sdk"]="contentstack/app-sdk"
+          # venus-components repo is unknown/private — leave unmapped
+
+          # Map packages to the reference files they affect
+          declare -A FILE_MAP
+          FILE_MAP["@contentstack/app-sdk"]="references/sdk/app-sdk.md, references/patterns/architecture.md, references/examples/practical-examples.md"
+          FILE_MAP["@contentstack/venus-components"]="references/components/venus-components.md, references/examples/practical-examples.md"
+
+          while IFS='|' read -r PACKAGE OLD_VER NEW_VER; do
+            [ -z "$PACKAGE" ] && continue
+
+            echo "Processing $PACKAGE: $OLD_VER -> $NEW_VER"
+
+            RELEASE_NOTES=""
+            REPO="${REPO_MAP[$PACKAGE]:-}"
+
+            if [ -n "$REPO" ]; then
+              # Try fetching release notes — packages use v1.2.3 or 1.2.3 tag formats
+              for TAG in "v${NEW_VER}" "${NEW_VER}"; do
+                NOTES=$(gh api "repos/${REPO}/releases/tags/${TAG}" \
+                  --jq '.body' 2>/dev/null || echo "")
+                if [ -n "$NOTES" ]; then
+                  RELEASE_NOTES="$NOTES"
+                  break
+                fi
+              done
+
+              # Fallback: check the 5 most recent releases
+              if [ -z "$RELEASE_NOTES" ]; then
+                RELEASE_NOTES=$(gh api "repos/${REPO}/releases" \
+                  --jq ".[0:5][] | select(.tag_name | test(\"${NEW_VER}\")) | .body" \
+                  2>/dev/null | head -1 || echo "")
+              fi
+            fi
+
+            # Build release notes section
+            if [ -n "$RELEASE_NOTES" ]; then
+              TRUNCATED=$(echo "$RELEASE_NOTES" | head -c 2000)
+              RELEASE_SECTION="## Release Notes
+
+          <details>
+          <summary>Click to expand</summary>
+
+          ${TRUNCATED}
+
+          </details>
+
+          [Full release notes](https://github.com/${REPO}/releases)"
+            elif [ -n "$REPO" ]; then
+              RELEASE_SECTION="## Release Notes
+
+          Could not fetch release notes automatically. Check:
+          https://github.com/${REPO}/releases"
+            else
+              RELEASE_SECTION="## Release Notes
+
+          No public GitHub repository known for this package. Check:
+          https://www.npmjs.com/package/${PACKAGE}"
+            fi
+
+            FILES="${FILE_MAP[$PACKAGE]:-unknown}"
+
+            BODY="A new version of \`${PACKAGE}\` has been published to npm.
+
+          ## Version Change
+
+          | | Version |
+          |---|---|
+          | **Documented** | \`${OLD_VER}\` |
+          | **Latest on npm** | \`${NEW_VER}\` |
+
+          ${RELEASE_SECTION}
+
+          ## Files Likely Needing Updates
+
+          The following reference files may need review:
+          $(echo "$FILES" | tr ',' '\n' | sed 's/^ */- /')
+
+          ## Action Items
+
+          - [ ] Review the release notes for breaking changes
+          - [ ] Update the affected reference files
+          - [ ] Update the version in SKILL.md if documented there
+          - [ ] Test any code examples that use changed APIs
+          - [ ] Bump version in .claude-plugin/plugin.json
+
+          ---
+          *This issue was created automatically by the dependency monitor workflow.*"
+
+            gh issue create \
+              --title "Dependency update: ${PACKAGE} ${OLD_VER} → ${NEW_VER}" \
+              --body "$BODY" \
+              --label "dependency-update"
+
+            echo "Created issue for $PACKAGE"
+          done < /tmp/updates.txt
+
+      - name: Commit updated versions.json
+        if: steps.check.outputs.any_updates == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/versions.json
+          git diff --cached --quiet || git commit -m "chore: update tracked dependency versions" && git push

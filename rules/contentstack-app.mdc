@@ -1,0 +1,19 @@
+---
+description: Rules for building Contentstack marketplace apps
+globs: ["**/*.tsx", "**/*.ts"]
+---
+
+# Contentstack Marketplace App Rules
+
+When building Contentstack marketplace apps:
+
+1. Always initialize the SDK with `ContentstackAppSDK.init()` before accessing any location
+2. Only one UI location is active at a time — check which location exists before accessing it
+3. Always import Venus CSS: `import "@contentstack/venus-components/build/main.css"`
+4. Set iframe dimensions explicitly for CustomField and DashboardWidget locations
+5. Use `serverConfiguration` (not `configuration`) for storing secrets in installation data
+6. Filter out entry system keys (uid, _version, _metadata, etc.) when iterating entry fields
+7. Use `entry.getDraftData()` for unsaved changes, `entry.getData()` for saved state
+8. Wrap routes in the appropriate provider (CustomFieldExtensionProvider, EntrySidebarExtensionProvider, etc.)
+9. Never hardcode API keys or tokens — use environment variables or `sdk.getConfig()`
+10. Use Venus components (`@contentstack/venus-components`) for UI to match the Contentstack design system

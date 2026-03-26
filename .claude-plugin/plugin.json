@@ -1,0 +1,23 @@
+{
+  "name": "contentstack-app-building",
+  "description": "Comprehensive documentation for building Contentstack marketplace apps. Covers the App SDK (initialization, UI locations, Stack/Entry/Field/Frame/Store APIs), Venus UI component library (115+ components), provider/hook architecture patterns, and real-world code examples.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Nick",
+    "url": "https://github.com/nicknguyen"
+  },
+  "homepage": "https://github.com/nicknguyen/contentstack-app-building-skill",
+  "repository": "https://github.com/nicknguyen/contentstack-app-building-skill",
+  "license": "MIT",
+  "keywords": [
+    "contentstack",
+    "marketplace-app",
+    "app-sdk",
+    "venus-components",
+    "custom-field",
+    "sidebar-widget",
+    "dashboard-widget",
+    "full-page",
+    "app-configuration"
+  ]
+}
